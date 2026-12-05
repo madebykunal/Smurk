@@ -9,6 +9,8 @@ import SwiftUI
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private var window: NSWindow?
+    /// The last height the page asked for (it can arrive before the window is ready).
+    private var wantedHeight: CGFloat = 0
 
     static let width: CGFloat = 460
 
@@ -16,7 +18,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.model = model
     }
 
-    func show() {
+    func show(tab: SettingsTab = .general) {
         if let window {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -36,14 +38,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.delegate = self
 
-        let host = NSHostingController(rootView: SettingsView { [weak self] height in
+        let host = NSHostingController(rootView: SettingsView(tab: tab) { [weak self] height in
             self?.fit(contentHeight: height)
         }.environment(model))
         host.sizingOptions = []   // the window's height is set by fit(), with animation
+        self.window = window
         window.contentViewController = host
         host.view.layoutSubtreeIfNeeded()
+        // Setting the content can shrink the window to the view's minimum; size it to the page.
+        fit(contentHeight: wantedHeight)
         window.center()
-        self.window = window
 
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -51,8 +55,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Resizes the window to the current tab, keeping its top edge in place.
     private func fit(contentHeight: CGFloat) {
-        guard let window else { return }
-        let size = NSSize(width: Self.width, height: contentHeight.rounded(.up))
+        if contentHeight > 0 { wantedHeight = contentHeight }
+        guard let window, wantedHeight > 0 else { return }
+        let size = NSSize(width: Self.width, height: wantedHeight.rounded(.up))
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         guard abs(frame.height - window.frame.height) >= 1 else { return }
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
@@ -65,6 +70,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             window.animator().setFrame(frame, display: true)
         }
     }
+
+    #if DEBUG
+    /// The whole window as you see it, title bar included (for debug screenshots).
+    func snapshot() -> NSBitmapImageRep? {
+        guard let frameView = window?.contentView?.superview else { return nil }
+        frameView.layoutSubtreeIfNeeded()
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return nil }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
+        return rep
+    }
+
+    func close() { window?.close() }
+    #endif
 
     func windowWillClose(_ notification: Notification) {
         // Let the close finish, then free the views.
@@ -144,11 +162,12 @@ struct SettingsView: View {
                         .accessibilityHidden(!shown)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // minHeight 0: take the window's height (not the tallest page's) and pin pages to the top.
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
         .frame(width: SettingsWindowController.width)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .onChange(of: height(for: tab), initial: true) { _, height in
             if height > 0 { onHeightChange(height) }
         }
@@ -267,7 +286,7 @@ struct UpdatesRow: View {
             return model.hasActiveDownloads ? "Update ready. Installs when downloads finish." : "An update is ready."
         }
         if tools.hasFailures { return "Couldn’t check. Are you online?" }
-        return "Up to date. \(formatLastChecked(tools.lastCheck)). Updates itself daily."
+        return "Up to date · \(formatLastChecked(tools.lastCheck))"
     }
 }
 

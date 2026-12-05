@@ -49,8 +49,14 @@ enum DebugSnapshot {
             model.jobs = []
             model.lookup = .idle
             await model.tools.checkForUpdates()
+            // The real Settings window, one per tab, title bar included.
             for tab in SettingsTab.allCases {
-                snapshot(SettingsView(tab: tab), model: model, to: "\(folder)/settings-\(tab.rawValue).png")
+                let settings = SettingsWindowController(model: model)
+                settings.show(tab: tab)
+                try? await Task.sleep(for: .seconds(1.5))
+                try? settings.snapshot()?.representation(using: .png, properties: [:])?
+                    .write(to: URL(filePath: "\(folder)/window-\(tab.rawValue).png"))
+                settings.close()
             }
             NSApp.terminate(nil)
         }

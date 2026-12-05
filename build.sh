@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="${0:A:h}"
-VERSION="${SMURK_VERSION:-1.5.0}"
+VERSION="${SMURK_VERSION:-1.5.1}"
 BUILD="$ROOT/build"
 APP="$BUILD/Smurk.app"
 DIST="$ROOT/dist"
