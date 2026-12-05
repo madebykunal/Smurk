@@ -1,0 +1,74 @@
+name: Slim FFmpeg
+
+# Once a day, checks for a new FFmpeg release. When there is one, builds the slim
+# FFmpeg + FFprobe (scripts/build-ffmpeg.sh) and publishes it to the "ffmpeg" release,
+# which is where Smurk's in-app FFmpeg update downloads from.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if the version hasn't changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ffmpeg
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find versions
+        id: versions
+        run: |
+          latest=$(git ls-remote --tags https://git.ffmpeg.org/ffmpeg.git \
+            | grep -oE 'refs/tags/n[0-9]+\.[0-9]+(\.[0-9]+)?$' | sed 's#refs/tags/n##' | sort -V | tail -1)
+          published=$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/ffmpeg/version.txt" 2>/dev/null || echo none)
+          echo "Latest FFmpeg: $latest — published slim build: $published"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [[ "$latest" != "$published" || "${{ inputs.force }}" == "true" ]]; then
+            # The source archive can appear a little after the tag.
+            if curl -fsIL "https://ffmpeg.org/releases/ffmpeg-$latest.tar.xz" >/dev/null; then
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Source archive for $latest isn't up yet; will try again tomorrow."
+            fi
+          fi
+
+      - name: Build
+        if: steps.versions.outputs.build == 'true'
+        run: FFMPEG_VERSION="${{ steps.versions.outputs.latest }}" ./scripts/build-ffmpeg.sh --force
+
+      - name: Test
+        if: steps.versions.outputs.build == 'true'
+        run: |
+          out=build/ffmpeg-slim
+          "$out/ffmpeg" -hide_banner -version | head -1
+          "$out/ffprobe" -hide_banner -version | head -1
+          "$out/ffmpeg" -hide_banner -encoders | grep -q libmp3lame
+          "$out/ffmpeg" -hide_banner -muxers | grep -q ' mp4 '
+
+      - name: Publish
+        if: steps.versions.outputs.build == 'true'
+        run: |
+          version="${{ steps.versions.outputs.latest }}"
+          ditto -c -k build/ffmpeg-slim ffmpeg-macos-arm64.zip
+          echo "$version" > version.txt
+          if ! gh release view ffmpeg >/dev/null 2>&1; then
+            gh release create ffmpeg --title "Slim FFmpeg" --latest=false \
+              --notes "Slim FFmpeg + FFprobe for Smurk (Apple Silicon). Rebuilt automatically when FFmpeg releases a new version. Smurk downloads this from Settings → Built-in tools."
+          fi
+          gh release upload ffmpeg ffmpeg-macos-arm64.zip --clobber
+          gh release upload ffmpeg version.txt --clobber
+          gh release edit ffmpeg --title "Slim FFmpeg $version"

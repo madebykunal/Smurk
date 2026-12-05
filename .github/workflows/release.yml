@@ -1,0 +1,44 @@
+name: Release
+
+# Push a tag like v1.3.0 to build Smurk and attach Smurk-<version>.dmg to a GitHub release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. v1.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Use the published slim FFmpeg
+        run: |
+          mkdir -p build/ffmpeg-slim
+          if gh release download ffmpeg -p ffmpeg-macos-arm64.zip -D build; then
+            ditto -x -k build/ffmpeg-macos-arm64.zip build/ffmpeg-slim
+          fi
+
+      - name: Build
+        run: SMURK_VERSION="${TAG#v}" SDK="$(xcrun --show-sdk-path)" ./build.sh
+
+      - name: Publish
+        run: |
+          dmg="dist/Smurk-${TAG#v}.dmg"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Smurk ${TAG#v}" --generate-notes
+          fi
+          gh release upload "$TAG" "$dmg" --clobber
