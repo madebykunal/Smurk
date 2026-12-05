@@ -32,6 +32,18 @@ final class AppModel {
         didSet { UserDefaults.standard.set(audioFormat.rawValue, forKey: Settings.audioFormat) }
     }
 
+    /// Adds AAC, Opus, FLAC, ALAC and WAV conversions to the Audio menu.
+    var moreAudioFormats: Bool {
+        didSet {
+            UserDefaults.standard.set(moreAudioFormats, forKey: Settings.moreAudioFormats)
+            if !AudioFormat.preferences(moreFormats: moreAudioFormats).contains(audioFormat) { audioFormat = .original }
+        }
+    }
+
+    /// What's picked in the panel for the video on screen (nil: the preference decides).
+    var pickedVideo: VideoChoice?
+    var pickedAudio: AudioChoice?
+
     /// Where downloads are saved. Observable, so every view showing it updates right away.
     var saveFolder: URL {
         didSet { UserDefaults.standard.set(saveFolder.path, forKey: Settings.saveFolder) }
@@ -44,8 +56,11 @@ final class AppModel {
     init() {
         let defaults = UserDefaults.standard
         format = Format(rawValue: defaults.string(forKey: Settings.format) ?? "") ?? .video
-        quality = Quality(rawValue: defaults.string(forKey: Settings.quality) ?? "") ?? .p1080
-        audioFormat = AudioFormat(rawValue: defaults.string(forKey: Settings.audioFormat) ?? "") ?? .mp3
+        quality = Quality(rawValue: defaults.string(forKey: Settings.quality) ?? "") ?? .best
+        let more = defaults.bool(forKey: Settings.moreAudioFormats)
+        let audio = AudioFormat(rawValue: defaults.string(forKey: Settings.audioFormat) ?? "") ?? .mp3
+        audioFormat = AudioFormat.preferences(moreFormats: more).contains(audio) ? audio : .mp3
+        moreAudioFormats = more
         saveFolder = Settings.saveFolderURL
         // Thumbnails are kept (small) by ThumbnailLoader, so nothing needs to be saved to disk.
         URLCache.shared = URLCache(memoryCapacity: 1 << 20, diskCapacity: 0)
@@ -100,6 +115,8 @@ final class AppModel {
         lookupTask?.cancel()
         lookup = .looking
         wholePlaylist = false
+        pickedVideo = nil
+        pickedAudio = nil
         let kind = MediaInfo.kind(of: url)
         let target = text
         let arguments = YTDLP.Arguments.current
@@ -135,11 +152,38 @@ final class AppModel {
         lookup = .idle
     }
 
+    // MARK: Choices for the video on screen
+
+    func downloadsPlaylist(_ info: MediaInfo) -> Bool {
+        info.kind == .playlist || (info.kind == .videoInPlaylist && wholePlaylist)
+    }
+
+    /// Only the qualities the video has; "Up to …" limits for playlists.
+    func videoOptions(for info: MediaInfo) -> [VideoChoice] {
+        downloadsPlaylist(info) || info.videoOptions.isEmpty ? VideoChoice.limits : info.videoOptions
+    }
+
+    func audioOptions(for info: MediaInfo) -> [AudioChoice] {
+        AudioChoice.menu(tracks: downloadsPlaylist(info) ? [] : info.audioTracks, moreFormats: moreAudioFormats)
+    }
+
+    func video(for info: MediaInfo) -> VideoChoice {
+        let options = videoOptions(for: info)
+        if let pickedVideo, options.contains(pickedVideo) { return pickedVideo }
+        return VideoChoice.preferred(quality, in: options) ?? quality.limit
+    }
+
+    func audio(for info: MediaInfo) -> AudioChoice {
+        let options = audioOptions(for: info)
+        if let pickedAudio, options.contains(pickedAudio) { return pickedAudio }
+        return AudioChoice.preferred(audioFormat, in: options) ?? AudioChoice(format: .mp3, isOriginal: false)
+    }
+
     // MARK: Downloading
 
     func startDownload() {
         guard case .found(let info) = lookup else { return }
-        let job = DownloadJob(info: info, format: format, quality: quality, audioFormat: audioFormat,
+        let job = DownloadJob(info: info, format: format, video: video(for: info), audio: audio(for: info),
                               wholePlaylist: wholePlaylist, folder: saveFolder)
         jobs.insert(job, at: 0)
         reset()

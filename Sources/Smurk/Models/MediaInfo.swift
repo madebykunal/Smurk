@@ -19,6 +19,9 @@ nonisolated struct MediaInfo: Equatable {
     var isComplete: Bool
     /// yt-dlp’s full answer, saved so the download can skip looking the video up again.
     var infoFile: URL?
+    /// The resolutions and audio tracks the video really has (empty for playlists and previews).
+    var videoOptions: [VideoChoice] = []
+    var audioTracks: [AudioChoice] = []
     var fetchedAt = Date.now
 
     static func kind(of url: URL) -> Kind {

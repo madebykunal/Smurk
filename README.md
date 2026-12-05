@@ -3,8 +3,12 @@
 A tiny macOS menu bar app for downloading videos and music. Paste a link (or grab it from your
 browser tab), pick **Video** or **Audio**, hit **Download**. Works with single videos and playlists.
 
-- **Video:** Best available, 8K, 4K, 2K, 1080p, 720p, 480p or 360p (the highest the video has, up to your pick).
-- **Audio:** MP3, AAC (M4A), Opus, FLAC, ALAC, WAV, or the original stream without conversion.
+- **Video:** the Quality menu lists only what each video really has, every frame rate separately
+  (e.g. “4K (2160p) · 60fps · HDR”, “1080p · 60fps”, “1080p · 30fps”). Up to 1080p saves H.264 + AAC
+  as MP4 (plays everywhere); above 1080p saves the best streams untouched (AV1/VP9) as MKV (VLC, IINA).
+- **Audio:** the video’s own tracks, saved as they are (e.g. “Opus · 160 kbps”, “AAC · 130 kbps”), or MP3.
+  **Settings → Downloads → More Audio Formats** adds AAC, Opus, FLAC, ALAC and WAV conversions.
+- **Settings** keep a preferred quality and audio; each video preselects the closest option it has.
 
 - Native Swift 6 + SwiftUI, macOS 26+, Apple Silicon. Uses about 17 MB of memory when idle.
 - Ships with yt-dlp, a slim FFmpeg/FFprobe (built from source) and Deno, which run straight from inside the app.
@@ -48,7 +52,7 @@ the built-in copies (yt-dlp: 124 MB download → 46 MB on disk).
 | Workflow | What |
 | --- | --- |
 | `.github/workflows/ffmpeg.yml` | Daily, and when `build-ffmpeg.sh` changes: when FFmpeg has a new release, builds the slim FFmpeg/FFprobe and publishes it to the [`ffmpeg` release](https://github.com/madebykunal/Smurk/releases/tag/ffmpeg). Smurk’s in-app FFmpeg update downloads from there (~6 MB). |
-| `.github/workflows/release.yml` | Push a tag like `v1.4.0` → builds Smurk and attaches `Smurk-1.4.0.dmg` (and its SHA-256) to a release. |
+| `.github/workflows/release.yml` | Push a tag like `v1.5.0` → builds Smurk and attaches `Smurk-1.5.0.dmg` (and its SHA-256) to a release. |
 
 ## Testing (debug build)
 

@@ -6,6 +6,7 @@ enum Settings {
     static let format = "format"
     static let quality = "quality"
     static let audioFormat = "audioFormat"
+    static let moreAudioFormats = "moreAudioFormats"
     static let loginsFrom = "loginsFrom"
     static let lastUpdateCheck = "lastUpdateCheck"
 
@@ -23,25 +24,12 @@ nonisolated enum Format: String, CaseIterable, Identifiable {
     var label: String { self == .video ? "Video" : "Audio" }
 }
 
-/// Video resolutions. yt-dlp picks the highest one available up to the limit,
-/// so "4K" on a 1080p video simply gets 1080p.
+/// Preferred video quality (Settings). Each video preselects the best quality it has up to this;
+/// playlists, whose streams aren't known ahead, use it as a limit.
 nonisolated enum Quality: String, CaseIterable, Identifiable {
     case best, p4320, p2160, p1440, p1080, p720, p480, p360
 
     var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .best: "Best Available"
-        case .p4320: "8K (4320p)"
-        case .p2160: "4K (2160p)"
-        case .p1440: "2K (1440p)"
-        case .p1080: "Full HD (1080p)"
-        case .p720: "HD (720p)"
-        case .p480: "SD (480p)"
-        case .p360: "Small (360p)"
-        }
-    }
 
     var height: Int? {
         switch self {
@@ -56,12 +44,8 @@ nonisolated enum Quality: String, CaseIterable, Identifiable {
         }
     }
 
-    /// yt-dlp format sorting: highest resolution up to the limit, then H.264 + AAC so files
-    /// play everywhere on a Mac. Above 1080p most sites only offer AV1 or VP9, which are used then.
-    var sortOrder: String {
-        let res = height.map { "res:\($0)" } ?? "res"
-        return "\(res),vcodec:h264,acodec:m4a"
-    }
+    var limit: VideoChoice { VideoChoice(tier: height, resolution: height, isLimit: true) }
+    var label: String { limit.label }
 }
 
 /// What audio downloads are saved as.
@@ -82,6 +66,23 @@ nonisolated enum AudioFormat: String, CaseIterable, Identifiable {
         }
     }
 
+    var codecName: String {
+        switch self {
+        case .mp3: "MP3"
+        case .m4a: "AAC"
+        case .opus: "Opus"
+        case .flac: "FLAC"
+        case .alac: "ALAC"
+        case .wav: "WAV"
+        case .original: "Original"
+        }
+    }
+
+    /// Choices for the preferred audio in Settings.
+    static func preferences(moreFormats: Bool) -> [AudioFormat] {
+        moreFormats ? [.original, .mp3, .m4a, .opus, .flac, .alac, .wav] : [.original, .mp3]
+    }
+
     /// Short name for buttons ("Download MP3").
     var shortName: String {
         switch self {
@@ -94,10 +95,6 @@ nonisolated enum AudioFormat: String, CaseIterable, Identifiable {
         case .original: "Audio"
         }
     }
-
-    /// Lossless formats can't add quality the source doesn't have, but they avoid
-    /// losing any more of it when the file is edited later.
-    var isLossless: Bool { [.flac, .alac, .wav].contains(self) }
 
     /// yt-dlp arguments: which stream to fetch and how to convert it.
     var arguments: [String] {

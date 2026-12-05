@@ -51,8 +51,11 @@ nonisolated enum YTDLP {
 
         let duration = (json["duration"] as? Double).map(formatDuration)
         let details = [owner, duration].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let formats = json["formats"] as? [[String: Any]] ?? [json]
         return MediaInfo(url: url, kind: kind, title: title, details: details, thumbnail: thumbnailURL(json),
-                         isComplete: true, infoFile: infoFile)
+                         isComplete: true, infoFile: infoFile,
+                         videoOptions: VideoChoice.options(from: formats),
+                         audioTracks: AudioChoice.tracks(from: formats))
     }
 
     /// Picks a small picture (about 480 px wide) rather than the full-size one; it's only shown tiny.
@@ -87,9 +90,9 @@ nonisolated enum YTDLP {
 
         switch job.format {
         case .video:
-            args += ["-f", "bv*+ba/b", "-S", job.quality.sortOrder, "--merge-output-format", "mp4"]
+            args += job.video.arguments
         case .audio:
-            args += job.audioFormat.arguments
+            args += job.audio.format.arguments
         }
 
         if let infoFile = job.infoFile, FileManager.default.fileExists(atPath: infoFile.path) {

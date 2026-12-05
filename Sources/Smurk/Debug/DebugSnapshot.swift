@@ -17,16 +17,29 @@ enum DebugSnapshot {
                                  title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film",
                                  details: "Blender · 10:35",
                                  thumbnail: URL(string: "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg"),
-                                 isComplete: false)
-            model.lookup = .found(info)
-            let a = DownloadJob(info: info, format: .video, quality: .p1080, wholePlaylist: false, folder: .downloadsDirectory)
+                                 isComplete: true)
+            var shown = info
+            shown.videoOptions = VideoChoice.options(from: [
+                ["vcodec": "vp09", "width": 3840, "height": 2160, "fps": 60.0, "dynamic_range": "HDR10"],
+                ["vcodec": "avc1", "width": 1920, "height": 1080, "fps": 60.0],
+                ["vcodec": "avc1", "width": 1920, "height": 1080, "fps": 30.0],
+                ["vcodec": "avc1", "width": 1280, "height": 720, "fps": 30.0],
+            ])
+            shown.audioTracks = AudioChoice.tracks(from: [
+                ["vcodec": "none", "acodec": "opus", "abr": 160.2],
+                ["vcodec": "none", "acodec": "mp4a.40.2", "abr": 129.5],
+            ])
+            print("VIDEO:", model.videoOptions(for: shown).map(\.label), "→", model.video(for: shown).label)
+            print("AUDIO:", model.audioOptions(for: shown).map(\.label), "→", model.audio(for: shown).label)
+            model.lookup = .found(shown)
+            let a = DownloadJob(info: info, format: .video, wholePlaylist: false, folder: .downloadsDirectory)
             a.state = .downloading; a.progress = 0.42; a.eta = 95
             var pl = info; pl.title = "Lo-fi beats to study to"; pl.kind = .playlist; pl.itemCount = 24
-            let b = DownloadJob(info: pl, format: .audio, quality: .best, wholePlaylist: true, folder: .downloadsDirectory)
+            let b = DownloadJob(info: pl, format: .audio, wholePlaylist: true, folder: .downloadsDirectory)
             b.state = .downloading; b.progress = 0.3; b.currentItem = 8; b.eta = 12
-            let c = DownloadJob(info: info, format: .audio, quality: .best, wholePlaylist: false, folder: .downloadsDirectory)
+            let c = DownloadJob(info: info, format: .audio, wholePlaylist: false, folder: .downloadsDirectory)
             c.state = .done; c.title = "Me at the zoo"
-            let d = DownloadJob(info: info, format: .video, quality: .best, wholePlaylist: false, folder: .downloadsDirectory)
+            let d = DownloadJob(info: info, format: .video, wholePlaylist: false, folder: .downloadsDirectory)
             d.state = .failed("This video is private."); d.title = "Secret video"
             model.jobs = [a, b, c, d]
             try? await Task.sleep(for: .seconds(3))
@@ -48,7 +61,7 @@ enum DebugSnapshot {
         let env = ProcessInfo.processInfo.environment
         model.format = env["SMURK_TEST_AUDIO"] != nil ? .audio : .video
         model.audioFormat = AudioFormat(rawValue: env["SMURK_TEST_AUDIO"] ?? "") ?? .mp3
-        model.quality = .p480
+        model.quality = Quality(rawValue: env["SMURK_TEST_QUALITY"] ?? "") ?? .p480
         if let folder = env["SMURK_TEST_FOLDER"] { model.saveFolder = URL(filePath: folder, directoryHint: .isDirectory) }
         model.link = url
         let start = Date.now
@@ -57,7 +70,13 @@ enum DebugSnapshot {
         while true {
             if case .found(let info) = model.lookup {
                 if !info.isComplete, !sawPreview { sawPreview = true; print(String(format: "PREVIEW after %.2fs: %@", Date.now.timeIntervalSince(start), info.title)) }
-                if info.isComplete { print(String(format: "COMPLETE after %.2fs: %@ | %@ | kind %@", Date.now.timeIntervalSince(start), info.title, info.details, "\(info.kind)")); break }
+                if info.isComplete {
+                    print(String(format: "COMPLETE after %.2fs: %@ | %@ | kind %@", Date.now.timeIntervalSince(start), info.title, info.details, "\(info.kind)"))
+                    print("VIDEO:", model.videoOptions(for: info).map(\.label), "→", model.video(for: info).label)
+                    print("AUDIO:", model.audioOptions(for: info).map(\.label), "→", model.audio(for: info).label)
+                    if env["SMURK_TEST_LIST_ONLY"] != nil { NSApp.terminate(nil); return }
+                    break
+                }
             }
             if case .failed(let m) = model.lookup { print("FAILED:", m); NSApp.terminate(nil); return }
             try? await Task.sleep(for: .milliseconds(20))

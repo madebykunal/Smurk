@@ -5,9 +5,10 @@ struct MediaCard: View {
     @Environment(AppModel.self) private var model
     let info: MediaInfo
 
-    private var downloadsPlaylist: Bool {
-        info.kind == .playlist || (info.kind == .videoInPlaylist && model.wholePlaylist)
-    }
+    private var downloadsPlaylist: Bool { model.downloadsPlaylist(info) }
+
+    /// Exact qualities appear once the full lookup is in (playlists use "Up to …" limits).
+    private var waitingForOptions: Bool { !info.isComplete && !downloadsPlaylist }
 
     var body: some View {
         @Bindable var model = model
@@ -43,11 +44,14 @@ struct MediaCard: View {
                 Text(model.format == .video ? "Quality" : "Format")
                     .foregroundStyle(.secondary)
                 Spacer()
-                if model.format == .video {
-                    MenuPicker(options: Quality.allCases, selection: $model.quality) { $0.label }
-                        .help("Gets the highest quality the video has, up to this. Above 1080p, videos often use AV1 or VP9.")
+                if waitingForOptions {
+                    Text("Checking…").foregroundStyle(.tertiary)
+                } else if model.format == .video {
+                    MenuPicker(options: model.videoOptions(for: info), selection: videoSelection) { $0.label }
+                        .help("Up to 1080p saves as MP4 (plays everywhere). Above 1080p saves the best streams as MKV (VLC, IINA).")
                 } else {
-                    MenuPicker(options: AudioFormat.allCases, selection: $model.audioFormat) { $0.label }
+                    MenuPicker(options: model.audioOptions(for: info), selection: audioSelection) { $0.label }
+                        .help("The video’s own audio tracks are saved as they are. Converted formats are made from the best track.")
                 }
             }
             .font(.callout)
@@ -68,6 +72,14 @@ struct MediaCard: View {
         .background(.quinary, in: .rect(cornerRadius: 14, style: .continuous))
     }
 
+    private var videoSelection: Binding<VideoChoice> {
+        Binding(get: { model.video(for: info) }, set: { model.pickedVideo = $0 })
+    }
+
+    private var audioSelection: Binding<AudioChoice> {
+        Binding(get: { model.audio(for: info) }, set: { model.pickedAudio = $0 })
+    }
+
     private var details: String {
         if !info.isComplete { return info.details.isEmpty ? "Checking…" : "\(info.details) · Checking…" }
         if info.kind == .videoInPlaylist && model.wholePlaylist { return "Whole playlist" }
@@ -79,6 +91,6 @@ struct MediaCard: View {
             if let count = info.itemCount { return "Download all \(count)" }
             return "Download playlist"
         }
-        return model.format == .audio ? "Download \(model.audioFormat.shortName)" : "Download"
+        return model.format == .audio ? "Download \(model.audio(for: info).format.shortName)" : "Download"
     }
 }
