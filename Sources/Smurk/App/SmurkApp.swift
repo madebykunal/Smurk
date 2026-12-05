@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = statusItem.button {
             button.image = Brand.menuBarImage
             button.imagePosition = .imageLeading
+            button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             button.target = self
             button.action = #selector(togglePopover)
         }
@@ -30,7 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = NSHostingController(rootView: RootView().environment(model))
         host.sizingOptions = .preferredContentSize   // popover follows the content's height
         popover.contentViewController = host
-        popover.behavior = .transient
+        // Closes when you click into another app, but stays open behind the folder picker.
+        popover.behavior = .semitransient
         popover.animates = true
 
         trackProgress()
@@ -54,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackProgress() }
         }
-        statusItem.button?.title = progress.map { " \(Int($0 * 100))%" } ?? ""
-        statusItem.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        let title = progress.map { " \(Int($0 * 100))%" } ?? ""
+        if statusItem.button?.title != title { statusItem.button?.title = title }
     }
 }

@@ -28,7 +28,7 @@ final class BrowserWatcher {
     private var observer: NSObjectProtocol?
 
     init() {
-        record(NSWorkspace.shared.frontmostApplication)
+        record(bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -36,10 +36,6 @@ final class BrowserWatcher {
             let bundleID = app?.bundleIdentifier
             MainActor.assumeIsolated { self?.record(bundleID: bundleID) }
         }
-    }
-
-    private func record(_ app: NSRunningApplication?) {
-        record(bundleID: app?.bundleIdentifier)
     }
 
     private func record(bundleID: String?) {

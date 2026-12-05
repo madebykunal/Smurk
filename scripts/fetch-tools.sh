@@ -1,11 +1,12 @@
 #!/bin/zsh
 # Prepares build/Tools, which ships inside Smurk.app/Contents/Resources/Tools:
-#   yt-dlp/   latest yt-dlp (slimmed to Apple Silicon)
+#   yt-dlp/   latest yt-dlp (slimmed: Apple Silicon only, one copy of Python)
 #   ffmpeg/   slim FFmpeg + FFprobe built by build-ffmpeg.sh
 #   deno/     latest Deno (needed for YouTube)
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
+SDK="${SDK:-$(xcrun --show-sdk-path)}"
 WORK="$ROOT/build/tools-download"
 OUT="$ROOT/build/Tools"
 
@@ -28,15 +29,12 @@ ditto -x -k ytdlp.zip "$OUT/yt-dlp"
 ditto -x -k deno.zip  "$OUT/deno"
 cp "$ROOT/build/ffmpeg-slim/ffmpeg" "$ROOT/build/ffmpeg-slim/ffprobe" "$OUT/ffmpeg/"
 
-# yt-dlp is a universal (Intel + Apple Silicon) build; keep only Apple Silicon.
+# yt-dlp ships for Intel + Apple Silicon with four copies of Python; keep one, Apple Silicon only.
+# (Same code the app runs on updates: Sources/Smurk/Services/Slimmer.swift.)
 echo "Slimming yt-dlp…"
-find "$OUT/yt-dlp" -type f | while read -r f; do
-  archs=$(lipo -archs "$f" 2>/dev/null || true)
-  if [[ "$archs" == *x86_64* && "$archs" == *arm64* ]]; then
-    lipo -thin arm64 "$f" -o "$f.thin" && mv "$f.thin" "$f"
-    codesign -f -s - "$f" 2>/dev/null || true
-  fi
-done
+swiftc -O -sdk "$SDK" -target arm64-apple-macos26.0 -swift-version 6 \
+  "$ROOT/Sources/Smurk/Services/Slimmer.swift" "$ROOT/scripts/slim-tools/main.swift" -o "$WORK/slim-tools"
+"$WORK/slim-tools" "$OUT/yt-dlp"
 chmod +x "$OUT/yt-dlp/yt-dlp_macos" "$OUT/deno/deno" "$OUT/ffmpeg/ffmpeg" "$OUT/ffmpeg/ffprobe"
 cd "$ROOT" && rm -rf "$WORK"
 

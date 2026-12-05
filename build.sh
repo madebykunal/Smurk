@@ -5,13 +5,13 @@
 set -euo pipefail
 
 ROOT="${0:A:h}"
-VERSION="${SMURK_VERSION:-1.2.0}"
+VERSION="${SMURK_VERSION:-1.3.0}"
 BUILD="$ROOT/build"
 APP="$BUILD/Smurk.app"
 DIST="$ROOT/dist"
 # The macOS 26 SDK is used because the macOS 27 SDK needs Xcode's SwiftUI macro plugins.
 # Set SDK=… to override (with full Xcode installed, any recent SDK works).
-SDK="${SDK:-$(xcrun --show-sdk-path --sdk macosx26.5 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk)}"
+export SDK="${SDK:-$(xcrun --show-sdk-path --sdk macosx26.5 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk)}"
 
 mkdir -p "$BUILD" "$DIST"
 
@@ -26,17 +26,19 @@ iconutil -c icns "$BUILD/AppIcon.iconset" -o "$BUILD/AppIcon.icns"
 echo "› Compile"
 swiftc -O -wmo \
   -sdk "$SDK" \
+  -Xlinker -dead_strip \
   -target arm64-apple-macos26.0 \
   -swift-version 6 \
   -default-isolation MainActor \
   -parse-as-library \
-  "$ROOT"/Sources/Smurk/*.swift \
+  "$ROOT"/Sources/Smurk/{App,Models,Services,Views}/*.swift \
   -o "$BUILD/Smurk"
 
 echo "› Bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BUILD/Smurk" "$APP/Contents/MacOS/Smurk"
+strip -x "$APP/Contents/MacOS/Smurk"
 cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R "$BUILD/Tools" "$APP/Contents/Resources/Tools"
 cat > "$APP/Contents/Info.plist" <<PLIST

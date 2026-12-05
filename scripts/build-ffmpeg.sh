@@ -47,7 +47,7 @@ cd "$WORK/src/ffmpeg-$FFMPEG_VERSION"
   --disable-debug --disable-doc --disable-ffplay \
   --disable-autodetect --enable-zlib \
   --disable-network \
-  --enable-small \
+  --enable-small --enable-lto \
   --disable-everything \
   --enable-libmp3lame \
   --enable-protocol=file,pipe \

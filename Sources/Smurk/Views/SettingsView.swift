@@ -220,7 +220,7 @@ struct ToolRow: View {
             Button("Update") { Task { await model.tools.checkAndUpdate(tool) } }
                 .buttonStyle(.glass)
                 .controlSize(.small)
-                .disabled(model.hasActiveDownloads || !model.tools.isReady)
+                .disabled(model.hasActiveDownloads)
         }
     }
 }

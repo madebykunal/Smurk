@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Observation
 
-enum Tool: String, CaseIterable, Identifiable {
+nonisolated enum Tool: String, CaseIterable, Identifiable {
     case ytdlp = "yt-dlp"
     case ffmpeg
     case deno
@@ -48,7 +48,6 @@ final class ToolManager {
         case failed(String)
     }
 
-    private(set) var isReady = false
     private(set) var versions: [Tool: String] = [:]
     private(set) var status: [Tool: Status] = [:]
     private(set) var lastCheck: Date?
@@ -57,19 +56,19 @@ final class ToolManager {
     var hasUpdates: Bool { status.values.contains { if case .available = $0 { true } else { false } } }
 
     /// Lets the update job know whether downloads are running (updates wait for them).
-    var downloadsRunning: () -> Bool = { false }
-    private var updatePending = false
-    private var scheduler: NSBackgroundActivityScheduler?
+    @ObservationIgnored var downloadsRunning: () -> Bool = { false }
+    @ObservationIgnored private var updatePending = false
+    @ObservationIgnored private var scheduler: NSBackgroundActivityScheduler?
 
     // MARK: Locations
 
-    static let supportDir = URL.applicationSupportDirectory.appending(path: "Smurk", directoryHint: .isDirectory)
-    static let updatesDir = supportDir.appending(path: "Updates", directoryHint: .isDirectory)
-    static let cacheDir = URL.cachesDirectory.appending(path: "app.smurk.Smurk", directoryHint: .isDirectory)
-    static let bundledDir = Bundle.main.resourceURL!.appending(path: "Tools", directoryHint: .isDirectory)
+    nonisolated static let supportDir = URL.applicationSupportDirectory.appending(path: "Smurk", directoryHint: .isDirectory)
+    nonisolated static let updatesDir = supportDir.appending(path: "Updates", directoryHint: .isDirectory)
+    nonisolated static let cacheDir = URL.cachesDirectory.appending(path: "app.smurk.Smurk", directoryHint: .isDirectory)
+    nonisolated static let bundledDir = Bundle.main.resourceURL!.appending(path: "Tools", directoryHint: .isDirectory)
 
     /// The folder a tool runs from: an installed update if there is one, otherwise the built-in copy.
-    static func folder(_ tool: Tool) -> URL {
+    nonisolated static func folder(_ tool: Tool) -> URL {
         let updated = updatesDir.appending(path: tool.rawValue, directoryHint: .isDirectory)
         if FileManager.default.isExecutableFile(atPath: updated.appending(path: tool.executable).path) {
             return updated
@@ -77,9 +76,9 @@ final class ToolManager {
         return bundledDir.appending(path: tool.rawValue, directoryHint: .isDirectory)
     }
 
-    static func executable(_ tool: Tool) -> URL { folder(tool).appending(path: tool.executable) }
+    nonisolated static func executable(_ tool: Tool) -> URL { folder(tool).appending(path: tool.executable) }
 
-    static var environment: [String: String] {
+    nonisolated static var environment: [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         env["DENO_DIR"] = cacheDir.appending(path: "deno").path
@@ -88,23 +87,22 @@ final class ToolManager {
         return env
     }
 
-    private let fm = FileManager.default
-    private let defaults = UserDefaults.standard
+    @ObservationIgnored private let fm = FileManager.default
+    @ObservationIgnored private let defaults = UserDefaults.standard
     private static let latestKey = "latestToolVersions"
 
     // MARK: Setup
 
     func prepare() async {
-        // Smurk 1.0 kept a full copy of every tool here; it's no longer needed.
-        for leftover in ["Tools", "Temp", "Cache", "DenoCache"] {
-            try? fm.removeItem(at: Self.supportDir.appending(path: leftover))
-        }
-        isReady = true
-
         lastCheck = defaults.object(forKey: Settings.lastUpdateCheck) as? Date
         // Also "warms up" each tool so the first real download starts quickly.
         await refreshVersions()
         await discardOutdatedUpdates()
+        // Updates installed by Smurk 1.2 and earlier weren't slimmed; this is quick when already slim.
+        let ytdlpUpdate = Self.updatesDir.appending(path: Tool.ytdlp.rawValue, directoryHint: .isDirectory)
+        if fm.fileExists(atPath: ytdlpUpdate.path) {
+            try? await Task.detached(priority: .background) { try Slimmer.slim(ytdlpUpdate) }.value
+        }
         restoreStatus()
         scheduleDailyCheck()
     }
@@ -252,6 +250,8 @@ final class ToolManager {
             case .ytdlp:
                 let zip = try await download("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos.zip", into: temp)
                 try await unzip(zip, to: staged)
+                // The download is for Intel and Apple Silicon with 4 copies of Python: 124 MB → about 50 MB.
+                try await Task.detached(priority: .utility) { try Slimmer.slim(staged) }.value
             case .ffmpeg:
                 // Smurk's own slim build (about 5 MB), rebuilt automatically for each FFmpeg release.
                 let zip = try await download(Self.slimFFmpeg + "ffmpeg-macos-arm64.zip", into: temp)

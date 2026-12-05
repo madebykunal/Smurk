@@ -13,11 +13,15 @@ nonisolated private final class LineBuffer: @unchecked Sendable {
     func append(_ chunk: Data) -> [String] {
         data.append(chunk)
         var lines: [String] = []
-        while let idx = data.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
-            let lineData = data[data.startIndex..<idx]
-            data = Data(data[data.index(after: idx)...])
-            if !lineData.isEmpty { lines.append(String(decoding: lineData, as: UTF8.self)) }
+        var lineStart = 0
+        data.withUnsafeBytes { bytes in
+            for i in 0..<bytes.count where bytes[i] == 0x0A || bytes[i] == 0x0D {
+                if i > lineStart { lines.append(String(decoding: bytes[lineStart..<i], as: UTF8.self)) }
+                lineStart = i + 1
+            }
         }
+        // Keep only the unfinished last line (one copy per chunk, not per line).
+        if lineStart > 0 { data = data.subdata(in: data.startIndex + lineStart..<data.endIndex) }
         return lines
     }
 

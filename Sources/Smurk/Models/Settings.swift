@@ -1,5 +1,6 @@
 import Foundation
 
+/// Keys for the few things Smurk remembers (stored in UserDefaults).
 enum Settings {
     static let saveFolder = "saveFolder"
     static let format = "format"
@@ -16,13 +17,13 @@ enum Settings {
     }
 }
 
-enum Format: String, CaseIterable, Identifiable {
+nonisolated enum Format: String, CaseIterable, Identifiable {
     case video, audio
     var id: String { rawValue }
     var label: String { self == .video ? "Video" : "Audio (MP3)" }
 }
 
-enum Quality: String, CaseIterable, Identifiable {
+nonisolated enum Quality: String, CaseIterable, Identifiable {
     case best, p1080, p720, p480
 
     var id: String { rawValue }
@@ -33,15 +34,6 @@ enum Quality: String, CaseIterable, Identifiable {
         case .p1080: "Full HD (1080p)"
         case .p720: "HD (720p)"
         case .p480: "Small (480p)"
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .best: "Best"
-        case .p1080: "1080p"
-        case .p720: "720p"
-        case .p480: "480p"
         }
     }
 
@@ -74,8 +66,10 @@ enum LoginSource: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Value for yt-dlp's --cookies-from-browser.
-    var ytdlpValue: String? {
-        self == .none ? nil : rawValue
+    static var current: LoginSource {
+        LoginSource(rawValue: UserDefaults.standard.string(forKey: Settings.loginsFrom) ?? "") ?? .none
     }
+
+    /// Value for yt-dlp's --cookies-from-browser.
+    var browser: String? { self == .none ? nil : rawValue }
 }

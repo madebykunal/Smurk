@@ -48,17 +48,24 @@ nonisolated enum QuickPreview {
         guard let (bytes, response) = try? await session.bytes(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               (response.mimeType ?? "text/html").contains("html") else { return nil }
-        // The tags live in <head>; never read more than 300 KB.
+        // The tags live in <head>: stop reading there, and never read more than 300 KB.
+        let headEnd = Data("</head>".utf8)
         var data = Data()
+        data.reserveCapacity(64 << 10)
         do {
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > 300_000 { break }
-                if data.count % 4096 == 0, String(decoding: data.suffix(4100), as: UTF8.self).contains("</head>") { break }
+                if data.count >= 300_000 { break }
+                if data.count % 8192 == 0,
+                   let end = data.range(of: headEnd, in: max(0, data.count - 8199)..<data.count) {
+                    data.removeSubrange(end.upperBound...)
+                    break
+                }
             }
         } catch {
             if data.isEmpty { return nil }
         }
+        if let end = data.range(of: headEnd) { data.removeSubrange(end.upperBound...) }
         let html = String(decoding: data, as: UTF8.self)
         let title = meta("og:title", in: html) ?? meta("twitter:title", in: html) ?? tag("title", in: html)
         guard let title, !title.isEmpty else { return nil }
