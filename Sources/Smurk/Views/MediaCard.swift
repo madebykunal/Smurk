@@ -39,15 +39,18 @@ struct MediaCard: View {
 
             Segmented(options: Format.allCases.map { ($0, $0.label) }, selection: $model.format)
 
-            if model.format == .video {
-                HStack {
-                    Text("Quality")
-                        .foregroundStyle(.secondary)
-                    Spacer()
+            HStack {
+                Text(model.format == .video ? "Quality" : "Format")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if model.format == .video {
                     MenuPicker(options: Quality.allCases, selection: $model.quality) { $0.label }
+                        .help("Gets the highest quality the video has, up to this. Above 1080p, videos often use AV1 or VP9.")
+                } else {
+                    MenuPicker(options: AudioFormat.allCases, selection: $model.audioFormat) { $0.label }
                 }
-                .font(.callout)
             }
+            .font(.callout)
 
             Button {
                 model.startDownload()
@@ -76,6 +79,6 @@ struct MediaCard: View {
             if let count = info.itemCount { return "Download all \(count)" }
             return "Download playlist"
         }
-        return model.format == .audio ? "Download MP3" : "Download"
+        return model.format == .audio ? "Download \(model.audioFormat.shortName)" : "Download"
     }
 }

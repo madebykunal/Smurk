@@ -18,7 +18,6 @@ final class AppModel {
     var lookup: Lookup = .idle
     /// Only downloads that are running or need attention; finished ones leave on their own.
     var jobs: [DownloadJob] = []
-    var showingSettings = false
     var wholePlaylist = false
 
     var format: Format {
@@ -29,14 +28,28 @@ final class AppModel {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: Settings.quality) }
     }
 
+    var audioFormat: AudioFormat {
+        didSet { UserDefaults.standard.set(audioFormat.rawValue, forKey: Settings.audioFormat) }
+    }
+
+    /// Where downloads are saved. Observable, so every view showing it updates right away.
+    var saveFolder: URL {
+        didSet { UserDefaults.standard.set(saveFolder.path, forKey: Settings.saveFolder) }
+    }
+
+    /// Opens the Settings window (set up by the app delegate).
+    @ObservationIgnored var openSettings: () -> Void = {}
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
 
     init() {
         let defaults = UserDefaults.standard
         format = Format(rawValue: defaults.string(forKey: Settings.format) ?? "") ?? .video
         quality = Quality(rawValue: defaults.string(forKey: Settings.quality) ?? "") ?? .p1080
-        // Thumbnails are tiny; keep the shared cache small.
-        URLCache.shared = URLCache(memoryCapacity: 2 << 20, diskCapacity: 10 << 20)
+        audioFormat = AudioFormat(rawValue: defaults.string(forKey: Settings.audioFormat) ?? "") ?? .mp3
+        saveFolder = Settings.saveFolderURL
+        // Thumbnails are kept (small) by ThumbnailLoader, so nothing needs to be saved to disk.
+        URLCache.shared = URLCache(memoryCapacity: 1 << 20, diskCapacity: 0)
+        URLCache.shared.removeAllCachedResponses()   // what earlier versions saved
         YTDLP.clearSavedLookups()
         tools.downloadsRunning = { [weak self] in self?.hasActiveDownloads ?? false }
         Task { await tools.prepare() }
@@ -126,8 +139,8 @@ final class AppModel {
 
     func startDownload() {
         guard case .found(let info) = lookup else { return }
-        let job = DownloadJob(info: info, format: format, quality: quality,
-                              wholePlaylist: wholePlaylist, folder: Settings.saveFolderURL)
+        let job = DownloadJob(info: info, format: format, quality: quality, audioFormat: audioFormat,
+                              wholePlaylist: wholePlaylist, folder: saveFolder)
         jobs.insert(job, at: 0)
         reset()
         Task { await run(job) }
@@ -171,7 +184,7 @@ final class AppModel {
         let process: RunningProcess
         do {
             process = try RunningProcess(arguments.ytdlp, YTDLP.downloadArguments(for: job, settings: arguments),
-                                         environment: arguments.environment)
+                                         environment: arguments.environment, qos: .utility)
         } catch {
             job.state = .failed("Smurk couldn’t start the download. Try updating the tools in Settings.")
             return

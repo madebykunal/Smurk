@@ -21,12 +21,21 @@ rm -rf "$WORK" "$OUT" && mkdir -p "$WORK" "$OUT/yt-dlp" "$OUT/ffmpeg" "$OUT/deno
 cd "$WORK"
 
 echo "Downloading yt-dlp and Deno…"
-curl -fsSL -o ytdlp.zip https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos.zip &
-curl -fsSL -o deno.zip  https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip &
+# Pin the latest versions first, so each archive and its checksum come from the same release.
+YTDLP_TAG=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/yt-dlp/yt-dlp/releases/latest | sed 's#.*/##')
+DENO_TAG=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/denoland/deno/releases/latest | sed 's#.*/##')
+YTDLP_URL="https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_TAG"
+DENO_URL="https://github.com/denoland/deno/releases/download/$DENO_TAG"
+curl -fsSL -o yt-dlp_macos.zip "$YTDLP_URL/yt-dlp_macos.zip" &
+curl -fsSL -o SHA2-256SUMS "$YTDLP_URL/SHA2-256SUMS" &
+curl -fsSL -o deno-aarch64-apple-darwin.zip "$DENO_URL/deno-aarch64-apple-darwin.zip" &
+curl -fsSL -o deno.sha256sum "$DENO_URL/deno-aarch64-apple-darwin.zip.sha256sum" &
 wait
+grep ' yt-dlp_macos.zip$' SHA2-256SUMS | shasum -a 256 -c -
+grep ' deno-aarch64-apple-darwin.zip$' deno.sha256sum | shasum -a 256 -c -
 
-ditto -x -k ytdlp.zip "$OUT/yt-dlp"
-ditto -x -k deno.zip  "$OUT/deno"
+ditto -x -k yt-dlp_macos.zip "$OUT/yt-dlp"
+ditto -x -k deno-aarch64-apple-darwin.zip "$OUT/deno"
 cp "$ROOT/build/ffmpeg-slim/ffmpeg" "$ROOT/build/ffmpeg-slim/ffprobe" "$OUT/ffmpeg/"
 
 # yt-dlp ships for Intel + Apple Silicon with four copies of Python; keep one, Apple Silicon only.

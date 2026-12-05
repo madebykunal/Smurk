@@ -38,7 +38,9 @@ nonisolated final class RunningProcess: @unchecked Sendable {
     private let stderrPipe = Pipe()
     let lines: AsyncStream<OutputLine>
 
-    init(_ executable: URL, _ arguments: [String], environment: [String: String]? = nil) throws {
+    /// `qos` .utility lets macOS run long downloads on the efficiency cores, saving battery.
+    init(_ executable: URL, _ arguments: [String], environment: [String: String]? = nil,
+         qos: QualityOfService = .userInitiated) throws {
         let (stream, continuation) = AsyncStream.makeStream(of: OutputLine.self)
         lines = stream
 
@@ -48,6 +50,7 @@ nonisolated final class RunningProcess: @unchecked Sendable {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         process.standardInput = FileHandle.nullDevice
+        process.qualityOfService = qos
 
         let group = DispatchGroup()
         for (pipe, isError) in [(stdoutPipe, false), (stderrPipe, true)] {

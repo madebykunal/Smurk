@@ -42,7 +42,8 @@ enum ThumbnailLoader {
     }()
 
     static func image(for url: URL?) async -> NSImage? {
-        guard let url else { return nil }
+        // Only web pictures: a page could point its preview image at a file on this Mac.
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
         if let cached = cache.object(forKey: url as NSURL) { return cached }
         guard let (data, response) = try? await URLSession.shared.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,

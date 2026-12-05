@@ -42,9 +42,12 @@ nonisolated enum YTDLP {
         }
 
         // Save the full answer so the download can start without looking it up again.
-        try? FileManager.default.createDirectory(at: infoDir, withIntermediateDirectories: true)
+        // It can hold the site's sign-in cookies, so only you can read it.
+        let fm = FileManager.default
+        try? fm.createDirectory(at: infoDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let file = infoDir.appending(path: UUID().uuidString + ".json")
-        let infoFile: URL? = (try? Data(line.utf8).write(to: file)) != nil ? file : nil
+        let infoFile: URL? = fm.createFile(atPath: file.path, contents: Data(line.utf8),
+                                           attributes: [.posixPermissions: 0o600]) ? file : nil
 
         let duration = (json["duration"] as? Double).map(formatDuration)
         let details = [owner, duration].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -86,7 +89,7 @@ nonisolated enum YTDLP {
         case .video:
             args += ["-f", "bv*+ba/b", "-S", job.quality.sortOrder, "--merge-output-format", "mp4"]
         case .audio:
-            args += ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-thumbnail"]
+            args += job.audioFormat.arguments
         }
 
         if let infoFile = job.infoFile, FileManager.default.fileExists(atPath: infoFile.path) {

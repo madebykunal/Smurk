@@ -17,6 +17,7 @@ final class DownloadJob: Identifiable {
     let url: String
     let format: Format
     let quality: Quality
+    let audioFormat: AudioFormat
     let isPlaylist: Bool
     let folder: URL
     var title: String
@@ -40,10 +41,11 @@ final class DownloadJob: Identifiable {
 
     var isActive: Bool { state == .starting || state == .downloading || state == .finishing }
 
-    init(info: MediaInfo, format: Format, quality: Quality, wholePlaylist: Bool, folder: URL) {
+    init(info: MediaInfo, format: Format, quality: Quality, audioFormat: AudioFormat = .mp3, wholePlaylist: Bool, folder: URL) {
         url = info.url
         self.format = format
         self.quality = quality
+        self.audioFormat = audioFormat
         self.folder = folder
         thumbnail = info.thumbnail
         isPlaylist = info.kind == .playlist || (info.kind == .videoInPlaylist && wholePlaylist)

@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="${0:A:h}"
-VERSION="${SMURK_VERSION:-1.3.0}"
+VERSION="${SMURK_VERSION:-1.4.0}"
 BUILD="$ROOT/build"
 APP="$BUILD/Smurk.app"
 DIST="$ROOT/dist"
@@ -62,12 +62,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>Smurk</string>
   <key>NSAppleEventsUsageDescription</key><string>Smurk reads the address of your current browser tab so it can download the video on it.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Smurk saves your videos and music to the Downloads folder.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Smurk saves your videos and music to the folder you chose.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Smurk saves your videos and music to the folder you chose.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Smurk saves your videos and music to the folder you chose.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Smurk saves your videos and music to the folder you chose.</string>
 </dict>
 </plist>
 PLIST
 
 echo "› Sign"
-codesign --force --sign - --timestamp=none "$APP"
+# Hardened runtime: other code can't be injected into Smurk. Its only exception is
+# Apple Events, used to read the address of your browser's current tab.
+ENTITLEMENTS="$BUILD/Smurk.entitlements"
+cat > "$ENTITLEMENTS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>
+PLIST
+codesign --force --sign - --timestamp=none --options runtime --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --strict "$APP"
 
 echo "› Disk image"

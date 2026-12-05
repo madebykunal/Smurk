@@ -1,11 +1,15 @@
 #!/bin/zsh
 # Builds a slim, static FFmpeg + FFprobe containing only what Smurk needs:
-# joining video & audio, MP3 conversion (LAME) and cover-art handling.
+# joining video & audio, audio conversion (MP3 via LAME, Opus via libopus, AAC, FLAC,
+# ALAC, WAV) and cover-art handling.
 # Output: build/ffmpeg-slim/{ffmpeg,ffprobe}
 set -euo pipefail
 
 FFMPEG_VERSION="${FFMPEG_VERSION:-9.1}"
 LAME_VERSION="3.100"
+LAME_SHA256="ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+OPUS_VERSION="1.5.2"
+OPUS_SHA256="65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
 ROOT="${0:A:h:h}"
 WORK="$ROOT/build/ffmpeg-work"
 OUT="$ROOT/build/ffmpeg-slim"
@@ -22,8 +26,12 @@ cd "$WORK/src"
 
 echo "Downloading sources…"
 curl -fsSL -o lame.tar.gz "https://downloads.sourceforge.net/project/lame/lame/$LAME_VERSION/lame-$LAME_VERSION.tar.gz"
+curl -fsSL -o opus.tar.gz "https://downloads.xiph.org/releases/opus/opus-$OPUS_VERSION.tar.gz"
 curl -fsSL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+echo "$LAME_SHA256  lame.tar.gz" | shasum -a 256 -c -
+echo "$OPUS_SHA256  opus.tar.gz" | shasum -a 256 -c -
 tar xzf lame.tar.gz
+tar xzf opus.tar.gz
 tar xJf ffmpeg.tar.xz
 
 echo "Building LAME…"
@@ -35,11 +43,40 @@ CFLAGS="-O2 $MIN" ./configure --prefix="$WORK/prefix" --host=aarch64-apple-darwi
 make -j"$JOBS" >/dev/null
 make install >/dev/null
 
+echo "Building Opus…"
+cd "$WORK/src/opus-$OPUS_VERSION"
+CFLAGS="-O2 $MIN" ./configure --prefix="$WORK/prefix" --host=aarch64-apple-darwin \
+  --disable-shared --enable-static --disable-doc --disable-extra-programs --disable-dependency-tracking >/dev/null
+make -j"$JOBS" >/dev/null
+make install >/dev/null
+
+# FFmpeg finds libopus through pkg-config. Without one installed (only the Command Line
+# Tools), a tiny stand-in answers for opus from the prefix above.
+export PKG_CONFIG_PATH="$WORK/prefix/lib/pkgconfig"
+PKG_CONFIG="$(command -v pkg-config || true)"
+if [[ -z "$PKG_CONFIG" ]]; then
+  PKG_CONFIG="$WORK/pkg-config"
+  cat > "$PKG_CONFIG" <<SHIM
+#!/bin/sh
+for arg; do
+  case "\$arg" in
+    --version|--modversion) echo "$OPUS_VERSION"; exit 0 ;;
+    --cflags) echo "-I$WORK/prefix/include/opus"; exit 0 ;;
+    --libs) echo "-L$WORK/prefix/lib -lopus"; exit 0 ;;
+    --variable=includedir) echo "$WORK/prefix/include"; exit 0 ;;
+  esac
+done
+case "\$*" in *opus*) exit 0 ;; *) exit 1 ;; esac
+SHIM
+  chmod +x "$PKG_CONFIG"
+fi
+
 echo "Building FFmpeg $FFMPEG_VERSION…"
 cd "$WORK/src/ffmpeg-$FFMPEG_VERSION"
 ./configure \
   --prefix="$WORK/prefix" \
   --cc=clang \
+  --pkg-config="$PKG_CONFIG" --pkg-config-flags=--static \
   --arch=arm64 \
   --extra-cflags="-I$WORK/prefix/include $MIN" \
   --extra-ldflags="-L$WORK/prefix/lib $MIN" \
@@ -49,14 +86,14 @@ cd "$WORK/src/ffmpeg-$FFMPEG_VERSION"
   --disable-network \
   --enable-small --enable-lto \
   --disable-everything \
-  --enable-libmp3lame \
+  --enable-libmp3lame --enable-libopus \
   --enable-protocol=file,pipe \
   --enable-demuxers \
   --enable-parsers \
   --enable-bsfs \
   --enable-muxer=mp4,mov,ipod,matroska,webm,mp3,ogg,opus,adts,flac,wav,image2,mjpeg,null,mpegts,ffmetadata \
   --enable-decoder=aac,aac_latm,mp3,mp3float,mp2,opus,vorbis,flac,alac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le,mjpeg,png,webp,vp8,vp9,h264,hevc,bmp \
-  --enable-encoder=libmp3lame,aac,mjpeg,png \
+  --enable-encoder=libmp3lame,libopus,aac,flac,alac,pcm_s16le,mjpeg,png \
   --enable-filter=aresample,aformat,anull,null,scale,format,crop,copy,pad \
   --enable-swscale --enable-swresample >/dev/null
 make -j"$JOBS" >/dev/null

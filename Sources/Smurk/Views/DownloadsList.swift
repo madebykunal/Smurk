@@ -116,7 +116,7 @@ struct JobRow: View {
             let lead = job.isPlaylist ? position : "\(Int(job.progress * 100))%"
             return [lead, left].compactMap { $0 }.joined(separator: " · ")
         case .finishing:
-            let base = job.format == .audio ? "Making the MP3…" : "Finishing up…"
+            let base = job.format == .audio ? "Converting the audio…" : "Finishing up…"
             return job.isPlaylist ? "\(position) · \(base)" : base
         case .done:
             let what = job.files.count > 1 ? "\(job.files.count) files saved" : "Saved"

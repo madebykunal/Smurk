@@ -31,6 +31,14 @@ jobs:
           if gh release download ffmpeg -p ffmpeg-macos-arm64.zip -D build; then
             ditto -x -k build/ffmpeg-macos-arm64.zip build/ffmpeg-slim
           fi
+          # If it's missing or older than the build script (no Opus/FLAC/ALAC/WAV), build it here instead.
+          for encoder in libmp3lame libopus aac flac alac pcm_s16le; do
+            if ! build/ffmpeg-slim/ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " $encoder "; then
+              echo "Published FFmpeg lacks $encoder; building it."
+              rm -rf build/ffmpeg-slim
+              break
+            fi
+          done
 
       - name: Build
         run: SMURK_VERSION="${TAG#v}" SDK="$(xcrun --show-sdk-path)" ./build.sh
@@ -41,4 +49,5 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Smurk ${TAG#v}" --generate-notes
           fi
-          gh release upload "$TAG" "$dmg" --clobber
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+          gh release upload "$TAG" "$dmg" "$dmg.sha256" --clobber

@@ -3,26 +3,6 @@ import SwiftUI
 /// The panel is always 360 points wide; only its height changes with the content.
 let panelWidth: CGFloat = 360
 
-struct RootView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ZStack {
-            if model.showingSettings {
-                SettingsView()
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                MainView()
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-        }
-        .frame(width: panelWidth)
-        .fixedSize(horizontal: false, vertical: true)
-        .clipped()
-        .animation(.smooth(duration: 0.25), value: model.showingSettings)
-    }
-}
-
 struct MainView: View {
     @Environment(AppModel.self) private var model
 
@@ -41,15 +21,14 @@ struct MainView: View {
         .animation(.smooth(duration: 0.25), value: model.jobs.map(\.id))
     }
 
-    /// Centered title with Settings on the right, like a system popover.
+    /// Centered title with Settings on the left.
     private var header: some View {
         ZStack {
             Text("Smurk")
                 .font(.headline)
             HStack {
-                Spacer()
                 Button {
-                    model.showingSettings = true
+                    model.openSettings()
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 14, weight: .medium))
@@ -58,10 +37,13 @@ struct MainView: View {
                                 Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 3, y: -2)
                             }
                         }
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
                 .help("Settings")
+                .keyboardShortcut(",", modifiers: .command)
+                Spacer()
             }
         }
     }

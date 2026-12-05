@@ -5,6 +5,9 @@ name: Slim FFmpeg
 # which is where Smurk's in-app FFmpeg update downloads from.
 
 on:
+  push:
+    branches: [main]
+    paths: ["scripts/build-ffmpeg.sh"]
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
@@ -37,7 +40,8 @@ jobs:
           published=$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/ffmpeg/version.txt" 2>/dev/null || echo none)
           echo "Latest FFmpeg: $latest — published slim build: $published"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          if [[ "$latest" != "$published" || "${{ inputs.force }}" == "true" ]]; then
+          # A change to the build script (a push) also rebuilds.
+          if [[ "$latest" != "$published" || "${{ inputs.force }}" == "true" || "${{ github.event_name }}" == "push" ]]; then
             # The source archive can appear a little after the tag.
             if curl -fsIL "https://ffmpeg.org/releases/ffmpeg-$latest.tar.xz" >/dev/null; then
               echo "build=true" >> "$GITHUB_OUTPUT"
@@ -56,7 +60,9 @@ jobs:
           out=build/ffmpeg-slim
           "$out/ffmpeg" -hide_banner -version | head -1
           "$out/ffprobe" -hide_banner -version | head -1
-          "$out/ffmpeg" -hide_banner -encoders | grep -q libmp3lame
+          for encoder in libmp3lame libopus aac flac alac pcm_s16le; do
+            "$out/ffmpeg" -hide_banner -encoders | grep -q " $encoder " || { echo "missing $encoder"; exit 1; }
+          done
           "$out/ffmpeg" -hide_banner -muxers | grep -q ' mp4 '
 
       - name: Publish
@@ -64,11 +70,13 @@ jobs:
         run: |
           version="${{ steps.versions.outputs.latest }}"
           ditto -c -k build/ffmpeg-slim ffmpeg-macos-arm64.zip
+          # Smurk checks downloads against this before installing them.
+          shasum -a 256 ffmpeg-macos-arm64.zip > ffmpeg-macos-arm64.zip.sha256
           echo "$version" > version.txt
           if ! gh release view ffmpeg >/dev/null 2>&1; then
             gh release create ffmpeg --title "Slim FFmpeg" --latest=false \
               --notes "Slim FFmpeg + FFprobe for Smurk (Apple Silicon). Rebuilt automatically when FFmpeg releases a new version. Smurk downloads this from Settings → Built-in tools."
           fi
-          gh release upload ffmpeg ffmpeg-macos-arm64.zip --clobber
+          gh release upload ffmpeg ffmpeg-macos-arm64.zip ffmpeg-macos-arm64.zip.sha256 --clobber
           gh release upload ffmpeg version.txt --clobber
           gh release edit ffmpeg --title "Slim FFmpeg $version"

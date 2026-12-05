@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Observation
 
@@ -14,14 +15,6 @@ nonisolated enum Tool: String, CaseIterable, Identifiable {
         case .ytdlp: "yt-dlp"
         case .ffmpeg: "FFmpeg"
         case .deno: "Deno"
-        }
-    }
-
-    var purpose: String {
-        switch self {
-        case .ytdlp: "Finds and downloads videos"
-        case .ffmpeg: "Joins and converts video & audio"
-        case .deno: "Keeps YouTube downloads working"
         }
     }
 
@@ -53,7 +46,9 @@ final class ToolManager {
     private(set) var lastCheck: Date?
 
     var isBusy: Bool { status.values.contains { $0 == .checking || $0 == .updating } }
+    var isUpdating: Bool { status.values.contains(.updating) }
     var hasUpdates: Bool { status.values.contains { if case .available = $0 { true } else { false } } }
+    var hasFailures: Bool { status.values.contains { if case .failed = $0 { true } else { false } } }
 
     /// Lets the update job know whether downloads are running (updates wait for them).
     @ObservationIgnored var downloadsRunning: () -> Bool = { false }
@@ -78,8 +73,15 @@ final class ToolManager {
 
     nonisolated static func executable(_ tool: Tool) -> URL { folder(tool).appending(path: tool.executable) }
 
+    /// Only what the tools need. Variables that change how programs load code
+    /// (DYLD_*, PYTHON*, …) are not passed on.
     nonisolated static var environment: [String: String] {
-        var env = ProcessInfo.processInfo.environment
+        let inherited = ProcessInfo.processInfo.environment
+        var env: [String: String] = [:]
+        for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ"] {
+            if let value = inherited[key] { env[key] = value }
+        }
+        if env["LANG"] == nil && env["LC_ALL"] == nil { env["LANG"] = "en_US.UTF-8" }
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         env["DENO_DIR"] = cacheDir.appending(path: "deno").path
         env["DENO_NO_UPDATE_CHECK"] = "1"
@@ -95,6 +97,7 @@ final class ToolManager {
 
     func prepare() async {
         lastCheck = defaults.object(forKey: Settings.lastUpdateCheck) as? Date
+        removeLeftovers()
         // Also "warms up" each tool so the first real download starts quickly.
         await refreshVersions()
         await discardOutdatedUpdates()
@@ -165,9 +168,7 @@ final class ToolManager {
     private func dailyCheckIfDue() async {
         if let lastCheck, Date.now.timeIntervalSince(lastCheck) < 23 * 60 * 60 { return }
         await checkForUpdates()
-        if defaults.object(forKey: Settings.autoUpdate) as? Bool ?? true, hasUpdates {
-            await installAvailableUpdates()
-        }
+        if hasUpdates { await installAvailableUpdates() }
     }
 
     /// Called when downloads finish, in case an automatic update was waiting.
@@ -246,19 +247,16 @@ final class ToolManager {
             defer { try? fm.removeItem(at: temp) }
             let staged = temp.appending(path: tool.rawValue, directoryHint: .isDirectory)
 
-            switch tool {
-            case .ytdlp:
-                let zip = try await download("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos.zip", into: temp)
-                try await unzip(zip, to: staged)
+            // Download from the exact release that was checked, and make sure the file is the one
+            // the release lists (its published SHA-256) before anything from it runs.
+            let latest = try await latestVersion(tool)
+            let (zipURL, sumsURL) = Self.downloadURLs(tool, version: latest)
+            let zip = try await download(zipURL, into: temp)
+            try await verify(zip, named: URL(string: zipURL)!.lastPathComponent, against: sumsURL)
+            try await unzip(zip, to: staged)
+            if tool == .ytdlp {
                 // The download is for Intel and Apple Silicon with 4 copies of Python: 124 MB → about 50 MB.
                 try await Task.detached(priority: .utility) { try Slimmer.slim(staged) }.value
-            case .ffmpeg:
-                // Smurk's own slim build (about 5 MB), rebuilt automatically for each FFmpeg release.
-                let zip = try await download(Self.slimFFmpeg + "ffmpeg-macos-arm64.zip", into: temp)
-                try await unzip(zip, to: staged)
-            case .deno:
-                let zip = try await download("https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip", into: temp)
-                try await unzip(zip, to: staged)
             }
 
             let binary = staged.appending(path: tool.executable)
@@ -277,6 +275,16 @@ final class ToolManager {
     }
 
     private func latestVersion(_ tool: Tool) async throws -> String {
+        let version = try await fetchLatestVersion(tool)
+        // Version numbers end up in download addresses: allow only plain ones.
+        guard !version.isEmpty, version.count < 40,
+              version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
+            throw URLError(.badServerResponse)
+        }
+        return version
+    }
+
+    private func fetchLatestVersion(_ tool: Tool) async throws -> String {
         switch tool {
         case .ytdlp:
             // …/releases/latest redirects to …/releases/tag/<version>
@@ -294,6 +302,20 @@ final class ToolManager {
 
     /// Where Smurk's GitHub workflow publishes the slim FFmpeg build.
     private static let slimFFmpeg = "https://github.com/madebykunal/Smurk/releases/download/ffmpeg/"
+
+    /// The archive for a version, and the file listing its SHA-256.
+    private static func downloadURLs(_ tool: Tool, version: String) -> (zip: String, sums: String) {
+        switch tool {
+        case .ytdlp:
+            let base = "https://github.com/yt-dlp/yt-dlp/releases/download/\(version)/"
+            return (base + "yt-dlp_macos.zip", base + "SHA2-256SUMS")
+        case .deno:
+            let base = "https://github.com/denoland/deno/releases/download/v\(version)/"
+            return (base + "deno-aarch64-apple-darwin.zip", base + "deno-aarch64-apple-darwin.zip.sha256sum")
+        case .ffmpeg:
+            return (slimFFmpeg + "ffmpeg-macos-arm64.zip", slimFFmpeg + "ffmpeg-macos-arm64.zip.sha256")
+        }
+    }
 
     // MARK: Helpers
 
@@ -344,6 +366,25 @@ final class ToolManager {
         }
     }
 
+    /// Checks the archive against the SHA-256 published next to it. Reads in small pieces,
+    /// so a 120 MB archive doesn't need 120 MB of memory.
+    private func verify(_ file: URL, named name: String, against sumsURL: String) async throws {
+        // Lines look like "<hash>  <file name>" (yt-dlp lists all its files; the others list one).
+        let line = try await text(sumsURL).split(whereSeparator: \.isNewline)
+            .map { $0.split(whereSeparator: \.isWhitespace) }
+            .first { $0.count == 2 && $0[1].trimmingPrefix("*") == name }
+        guard let expected = line?.first?.lowercased(), expected.count == 64 else { throw URLError(.cannotParseResponse) }
+
+        let actual = try await Task.detached(priority: .utility) { () throws -> String in
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            var hasher = SHA256()
+            while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }.value
+        guard actual == expected else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
     private func download(_ string: String, into folder: URL) async throws -> URL {
         try await retrying {
             let (file, response) = try await URLSession.shared.download(from: URL(string: string)!)
@@ -362,6 +403,12 @@ final class ToolManager {
         let r = try await Shell.run(URL(filePath: "/usr/bin/ditto"), ["-x", "-k", zip.path, folder.path])
         guard r.status == 0 else { throw CocoaError(.fileReadCorruptFile) }
         try? fm.removeItem(at: zip)
+    }
+
+    /// Half-finished updates from a run that was quit midway.
+    private func removeLeftovers() {
+        let items = (try? fm.contentsOfDirectory(at: Self.cacheDir, includingPropertiesForKeys: nil)) ?? []
+        for item in items where item.lastPathComponent.hasPrefix("update-") { try? fm.removeItem(at: item) }
     }
 
     private func makeTempDir() throws -> URL {

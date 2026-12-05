@@ -30,11 +30,15 @@ enum DebugSnapshot {
             d.state = .failed("This video is private."); d.title = "Secret video"
             model.jobs = [a, b, c, d]
             try? await Task.sleep(for: .seconds(3))
-            snapshot(model: model, to: "\(folder)/main.png")
-            model.showingSettings = true
+            snapshot(MainView().frame(width: panelWidth), model: model, to: "\(folder)/main.png")
+            model.format = .audio
+            snapshot(MainView().frame(width: panelWidth), model: model, to: "\(folder)/main-audio.png")
+            model.jobs = []
+            model.lookup = .idle
             await model.tools.checkForUpdates()
-            try? await Task.sleep(for: .seconds(2))
-            snapshot(model: model, to: "\(folder)/settings.png")
+            for tab in SettingsTab.allCases {
+                snapshot(SettingsView(tab: tab), model: model, to: "\(folder)/settings-\(tab.rawValue).png")
+            }
             NSApp.terminate(nil)
         }
     }
@@ -43,8 +47,9 @@ enum DebugSnapshot {
     private static func endToEnd(model: AppModel, url: String) async {
         let env = ProcessInfo.processInfo.environment
         model.format = env["SMURK_TEST_AUDIO"] != nil ? .audio : .video
+        model.audioFormat = AudioFormat(rawValue: env["SMURK_TEST_AUDIO"] ?? "") ?? .mp3
         model.quality = .p480
-        if let folder = env["SMURK_TEST_FOLDER"] { UserDefaults.standard.set(folder, forKey: Settings.saveFolder) }
+        if let folder = env["SMURK_TEST_FOLDER"] { model.saveFolder = URL(filePath: folder, directoryHint: .isDirectory) }
         model.link = url
         let start = Date.now
         model.lookUp()
@@ -74,8 +79,9 @@ enum DebugSnapshot {
 
     private static var window: NSWindow?
 
-    private static func snapshot(model: AppModel, to path: String) {
-        let host = NSHostingView(rootView: RootView().environment(model))
+    private static func snapshot(_ view: some View, model: AppModel, to path: String) {
+        let host = NSHostingView(rootView: view.fixedSize(horizontal: false, vertical: true)
+            .background(Color(nsColor: .windowBackgroundColor)).environment(model))
         host.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["SMURK_DARK"] != nil ? .darkAqua : .aqua)
         host.frame.size = host.fittingSize
         let win = window ?? NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

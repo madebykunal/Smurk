@@ -13,10 +13,11 @@ struct SmurkApp: App {
 }
 
 /// Menu bar item that opens a popover (with the little arrow pointing at the icon).
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let model = AppModel()
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    private lazy var settings = SettingsWindowController(model: model)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -28,12 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.action = #selector(togglePopover)
         }
 
-        let host = NSHostingController(rootView: RootView().environment(model))
-        host.sizingOptions = .preferredContentSize   // popover follows the content's height
-        popover.contentViewController = host
-        // Closes when you click into another app, but stays open behind the folder picker.
+        // Closes when you click into another app.
         popover.behavior = .semitransient
         popover.animates = true
+        popover.delegate = self
+
+        model.openSettings = { [weak self] in
+            self?.popover.performClose(nil)
+            self?.settings.show()
+        }
 
         trackProgress()
     }
@@ -43,10 +47,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            // The panel's views only exist while it's open, so a closed Smurk uses less memory.
+            if popover.contentViewController == nil {
+                let host = NSHostingController(rootView: MainView().environment(model))
+                host.sizingOptions = .preferredContentSize   // popover follows the content's height
+                popover.contentViewController = host
+            }
             NSApp.activate()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        YTDLP.clearSavedLookups()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
     }
 
     /// Shows the overall download percentage next to the icon while downloads run.
