@@ -1,0 +1,68 @@
+name: Auto Release
+
+# Once a day, after the FFmpeg workflow: when yt-dlp or the slim FFmpeg (which includes
+# FFprobe) has a newer version than the latest Smurk release ships, tags the next patch
+# version (e.g. v1.6.0 → v1.6.1) and builds and publishes it with release.yml.
+# YouTube's JavaScript runs on macOS's own engine, which macOS keeps up to date,
+# so there's nothing to watch for it.
+
+on:
+  schedule:
+    - cron: "41 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare tool versions
+        id: check
+        run: |
+          repo="https://github.com/${GITHUB_REPOSITORY}"
+          ytdlp=$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/yt-dlp/yt-dlp/releases/latest | sed 's#.*/##')
+          ffmpeg=$(curl -fsSL "$repo/releases/download/ffmpeg/version.txt" | tr -d '[:space:]')
+          [[ -n "$ytdlp" && -n "$ffmpeg" ]] || { echo "Couldn't read the latest versions."; exit 1; }
+          latest=$(printf 'yt-dlp %s\nffmpeg %s' "$ytdlp" "$ffmpeg")
+
+          last=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+          # A tag without a release means the last build failed: build that tag again.
+          if ! gh release view "$last" >/dev/null 2>&1; then
+            echo "$last has no release yet; building it."
+            echo "tag=$last" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          shipped=$(curl -fsSL "$repo/releases/download/$last/tools.txt" 2>/dev/null | sed '/^$/d' || true)
+          echo "Latest:"; echo "$latest"; echo "Shipped in $last:"; echo "${shipped:-unknown}"
+          if [[ "$shipped" == "$latest" ]]; then
+            echo "Up to date."
+            exit 0
+          fi
+
+          IFS=. read -r major minor patch <<< "${last#v}"
+          next="v$major.$minor.$((patch + 1))"
+          git tag "$next" "$GITHUB_SHA"
+          git push origin "$next"
+          echo "Tagged $next."
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: check
+    if: needs.check.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.check.outputs.tag }}

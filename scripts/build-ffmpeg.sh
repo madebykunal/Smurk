@@ -1,8 +1,10 @@
 #!/bin/zsh
-# Builds a slim, static FFmpeg + FFprobe containing only what Smurk needs:
+# Builds a slim FFmpeg + FFprobe containing only what Smurk needs:
 # joining video & audio, audio conversion (MP3 via LAME, Opus via libopus, AAC, FLAC,
 # ALAC, WAV) and cover-art handling.
-# Output: build/ffmpeg-slim/{ffmpeg,ffprobe}
+# FFmpeg and FFprobe share one copy of the FFmpeg libraries (next to them in the same
+# folder), instead of each carrying its own: about 6 MB instead of 12.
+# Output: build/ffmpeg-slim/{ffmpeg,ffprobe,lib*.dylib}
 set -euo pipefail
 
 FFMPEG_VERSION="${FFMPEG_VERSION:-9.1}"
@@ -72,6 +74,8 @@ SHIM
 fi
 
 echo "Building FFmpeg $FFMPEG_VERSION…"
+# Video is only ever copied (joined with audio, or moved from MPEG-TS into MP4), never decoded,
+# so there are no video decoders: the parsers read what's needed. Audio and cover-art decoders stay.
 cd "$WORK/src/ffmpeg-$FFMPEG_VERSION"
 ./configure \
   --prefix="$WORK/prefix" \
@@ -80,7 +84,8 @@ cd "$WORK/src/ffmpeg-$FFMPEG_VERSION"
   --arch=arm64 \
   --extra-cflags="-I$WORK/prefix/include $MIN" \
   --extra-ldflags="-L$WORK/prefix/lib $MIN" \
-  --enable-static --disable-shared \
+  --enable-shared --disable-static --install-name-dir=@executable_path \
+  --disable-avdevice \
   --disable-debug --disable-doc --disable-ffplay \
   --disable-autodetect --enable-zlib \
   --disable-network \
@@ -92,14 +97,20 @@ cd "$WORK/src/ffmpeg-$FFMPEG_VERSION"
   --enable-parsers \
   --enable-bsfs \
   --enable-muxer=mp4,mov,ipod,matroska,webm,mp3,ogg,opus,adts,flac,wav,image2,mjpeg,null,mpegts,ffmetadata \
-  --enable-decoder=aac,aac_latm,mp3,mp3float,mp2,opus,vorbis,flac,alac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le,mjpeg,png,webp,vp8,vp9,h264,hevc,bmp \
+  --enable-decoder=aac,aac_latm,mp3,mp3float,mp2,opus,vorbis,flac,alac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le,mjpeg,png,webp,bmp \
   --enable-encoder=libmp3lame,libopus,aac,flac,alac,pcm_s16le,mjpeg,png \
   --enable-filter=aresample,aformat,anull,null,scale,format,crop,copy,pad \
   --enable-swscale --enable-swresample >/dev/null
 make -j"$JOBS" >/dev/null
 
+rm -rf "$OUT" && mkdir -p "$OUT"
 cp ffmpeg ffprobe "$OUT/"
+# The libraries the two programs load from @executable_path (e.g. libavcodec.62.dylib).
+for lib in $(otool -L ffmpeg ffprobe | awk '/@executable_path\// {sub("@executable_path/", "", $1); print $1}' | sort -u); do
+  cp -L "$(find . -name "$lib" -maxdepth 2 | head -1)" "$OUT/$lib"
+done
 strip "$OUT/ffmpeg" "$OUT/ffprobe"
-codesign -f -s - "$OUT/ffmpeg" "$OUT/ffprobe"
+strip -x "$OUT"/*.dylib
+codesign -f -s - "$OUT"/*
 ls -lh "$OUT"
 "$OUT/ffmpeg" -hide_banner -version | head -1

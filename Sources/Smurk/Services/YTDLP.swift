@@ -116,7 +116,7 @@ nonisolated enum YTDLP {
                 "--ignore-config",
                 "--no-color",
                 "--ffmpeg-location", ToolManager.folder(.ffmpeg).path,
-                "--no-js-runtimes", "--js-runtimes", "deno:\(ToolManager.executable(.deno).path)",
+                "--no-js-runtimes", "--js-runtimes", "quickjs:\(ToolManager.javascriptRunner.path)",
                 "--cache-dir", ToolManager.cacheDir.appending(path: "yt-dlp").path,
             ]
             if let browser = LoginSource.current.browser {

@@ -11,8 +11,9 @@ browser tab), pick **Video** or **Audio**, hit **Download**. Works with single v
 - **Settings** keep a preferred quality and audio; each video preselects the closest option it has.
 
 - Native Swift 6 + SwiftUI, macOS 26+, Apple Silicon. Uses about 17 MB of memory when idle.
-- Ships with yt-dlp, a slim FFmpeg/FFprobe (built from source) and Deno, which run straight from inside the app.
-  They update themselves once a day (or from **Settings → General → Updates**); every update is checked
+- About 50 MB installed (22 MB download). Ships with yt-dlp and a slim FFmpeg/FFprobe (built from source),
+  which run straight from inside the app; YouTube's JavaScript runs on macOS's own engine (JavaScriptCore).
+  The tools update themselves once a day (or from **Settings → General → Updates**); every update is checked
   against the SHA-256 its release publishes before it's installed.
 
 ## Download
@@ -27,7 +28,7 @@ Only the Xcode Command Line Tools are needed.
 
 ```sh
 ./build.sh           # → dist/Smurk-<version>.dmg
-./build.sh --fresh   # re-download the newest yt-dlp / Deno and rebuild FFmpeg first
+./build.sh --fresh   # re-download the newest yt-dlp and rebuild FFmpeg first
 ```
 
 ## Project layout
@@ -39,20 +40,23 @@ Only the Xcode Command Line Tools are needed.
 | `Sources/Smurk/Services` | Running yt-dlp, quick previews, tool updates, slimming, notifications |
 | `Sources/Smurk/Views` | The panel, the Settings window and shared controls |
 | `Sources/Smurk/Debug` | Debug-only screenshots and end-to-end test (not in release builds) |
-| `scripts/build-ffmpeg.sh` | Builds the slim static FFmpeg/FFprobe (LAME for MP3, libopus for Opus) |
-| `scripts/fetch-tools.sh` | Downloads yt-dlp + Deno and assembles `build/Tools` |
-| `scripts/slim-tools/` | Build-time runner for `Slimmer.swift` (Apple Silicon only, no duplicate files) |
+| `Sources/JSRunner` | Runs yt-dlp's YouTube challenge solver on macOS's JavaScriptCore (speaks QuickJS's command line) |
+| `scripts/build-ffmpeg.sh` | Builds the slim FFmpeg/FFprobe, sharing one set of libraries (LAME for MP3, libopus for Opus) |
+| `scripts/fetch-tools.sh` | Downloads yt-dlp and assembles `build/Tools` |
+| `scripts/slim-tools/` | Build-time runner for `Slimmer.swift` (Apple Silicon only, no duplicate files, no debug symbols) |
 | `scripts/make-icon.swift` | Draws the app icon |
 
 Tool updates are saved to `~/Library/Application Support/Smurk/Updates` and slimmed the same way as
-the built-in copies (yt-dlp: 124 MB download → 46 MB on disk).
+the built-in copies (yt-dlp: 124 MB download → 46 MB). Files an update shares with the built-in copy become
+hard links to it, so a yt-dlp update usually takes only ~10 MB of extra space.
 
 ## Automation
 
 | Workflow | What |
 | --- | --- |
 | `.github/workflows/ffmpeg.yml` | Daily, and when `build-ffmpeg.sh` changes: when FFmpeg has a new release, builds the slim FFmpeg/FFprobe and publishes it to the [`ffmpeg` release](https://github.com/madebykunal/Smurk/releases/tag/ffmpeg). Smurk’s in-app FFmpeg update downloads from there (~6 MB). |
-| `.github/workflows/release.yml` | Push a tag like `v1.5.0` → builds Smurk and attaches `Smurk-1.5.0.dmg` (and its SHA-256) to a release. |
+| `.github/workflows/auto-release.yml` | Daily, after the FFmpeg workflow: when yt-dlp or the slim FFmpeg/FFprobe has a newer version than the latest release ships, tags the next patch version (e.g. `v1.6.1`) and publishes it. YouTube's JavaScript runs on macOS's own engine, which macOS updates. |
+| `.github/workflows/release.yml` | Push a tag like `v1.6.0` → builds Smurk and attaches `Smurk-1.6.0.dmg`, its SHA-256 and `tools.txt` (the yt-dlp and FFmpeg versions inside) to a release. |
 
 ## Testing (debug build)
 

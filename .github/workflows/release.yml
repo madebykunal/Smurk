@@ -1,6 +1,8 @@
 name: Release
 
 # Push a tag like v1.3.0 to build Smurk and attach Smurk-<version>.dmg to a GitHub release.
+# Also run by auto-release.yml when yt-dlp or FFmpeg has a new version.
+# Each release lists the tool versions it ships in tools.txt.
 
 on:
   push:
@@ -9,6 +11,11 @@ on:
     inputs:
       tag:
         description: "Existing tag to build, e.g. v1.2.0"
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        type: string
         required: true
 
 permissions:
@@ -31,7 +38,12 @@ jobs:
           if gh release download ffmpeg -p ffmpeg-macos-arm64.zip -D build; then
             ditto -x -k build/ffmpeg-macos-arm64.zip build/ffmpeg-slim
           fi
-          # If it's missing or older than the build script (no Opus/FLAC/ALAC/WAV), build it here instead.
+          # If it's missing or older than the build script (no Opus/FLAC/ALAC/WAV, or FFmpeg and
+          # FFprobe don't share their libraries yet), build it here instead.
+          if ! ls build/ffmpeg-slim/libavcodec.*.dylib >/dev/null 2>&1; then
+            echo "Published FFmpeg predates shared libraries; building it."
+            rm -rf build/ffmpeg-slim
+          fi
           for encoder in libmp3lame libopus aac flac alac pcm_s16le; do
             if ! build/ffmpeg-slim/ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " $encoder "; then
               echo "Published FFmpeg lacks $encoder; building it."
@@ -41,13 +53,29 @@ jobs:
           done
 
       - name: Build
-        run: SMURK_VERSION="${TAG#v}" SDK="$(xcrun --show-sdk-path)" ./build.sh
+        run: |
+          # If FFmpeg has to be built here, build the version that's published.
+          published=$(gh release download ffmpeg -p version.txt -O - 2>/dev/null | tr -d '[:space:]' || true)
+          if [[ -n "$published" ]]; then export FFMPEG_VERSION="$published"; fi
+          SMURK_VERSION="${TAG#v}" SDK="$(xcrun --show-sdk-path)" ./build.sh
+
+      - name: Check size
+        run: |
+          kb=$(du -sk build/Smurk.app | cut -f1)
+          echo "Installed size: $((kb / 1024)) MB"
+          if (( kb > 50 * 1000 * 1000 / 1024 )); then
+            echo "::warning::Smurk.app is over 50 MB installed ($((kb / 1024)) MiB)."
+          fi
 
       - name: Publish
         run: |
           dmg="dist/Smurk-${TAG#v}.dmg"
+          ytdlp=$(build/Smurk.app/Contents/Resources/Tools/yt-dlp/yt-dlp_macos --version)
+          ffmpeg=$(build/Smurk.app/Contents/Resources/Tools/ffmpeg/ffmpeg -hide_banner -version | head -1 | awk '{print $3}' | cut -d- -f1)
+          printf 'yt-dlp %s\nffmpeg %s\n' "$ytdlp" "$ffmpeg" > tools.txt
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Smurk ${TAG#v}" --generate-notes
+            gh release create "$TAG" --title "Smurk ${TAG#v}" --generate-notes \
+              --notes "Includes yt-dlp $ytdlp and FFmpeg $ffmpeg."
           fi
           shasum -a 256 "$dmg" > "$dmg.sha256"
-          gh release upload "$TAG" "$dmg" "$dmg.sha256" --clobber
+          gh release upload "$TAG" "$dmg" "$dmg.sha256" tools.txt --clobber

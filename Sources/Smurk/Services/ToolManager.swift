@@ -6,7 +6,6 @@ import Observation
 nonisolated enum Tool: String, CaseIterable, Identifiable {
     case ytdlp = "yt-dlp"
     case ffmpeg
-    case deno
 
     var id: String { rawValue }
 
@@ -14,7 +13,6 @@ nonisolated enum Tool: String, CaseIterable, Identifiable {
         switch self {
         case .ytdlp: "yt-dlp"
         case .ffmpeg: "FFmpeg"
-        case .deno: "Deno"
         }
     }
 
@@ -23,7 +21,6 @@ nonisolated enum Tool: String, CaseIterable, Identifiable {
         switch self {
         case .ytdlp: "yt-dlp_macos"
         case .ffmpeg: "ffmpeg"
-        case .deno: "deno"
         }
     }
 }
@@ -73,6 +70,10 @@ final class ToolManager {
 
     nonisolated static func executable(_ tool: Tool) -> URL { folder(tool).appending(path: tool.executable) }
 
+    /// Runs yt-dlp's YouTube challenge solver on macOS's own JavaScript engine (Sources/JSRunner).
+    /// It's part of Smurk and macOS keeps the engine current, so it has no updates of its own.
+    nonisolated static let javascriptRunner = bundledDir.appending(path: "javascript/qjs")
+
     /// Only what the tools need. Variables that change how programs load code
     /// (DYLD_*, PYTHON*, …) are not passed on.
     nonisolated static var environment: [String: String] {
@@ -83,8 +84,6 @@ final class ToolManager {
         }
         if env["LANG"] == nil && env["LC_ALL"] == nil { env["LANG"] = "en_US.UTF-8" }
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        env["DENO_DIR"] = cacheDir.appending(path: "deno").path
-        env["DENO_NO_UPDATE_CHECK"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         return env
     }
@@ -101,10 +100,15 @@ final class ToolManager {
         // Also "warms up" each tool so the first real download starts quickly.
         await refreshVersions()
         await discardOutdatedUpdates()
-        // Updates installed by Smurk 1.2 and earlier weren't slimmed; this is quick when already slim.
+        // Updates installed by earlier versions of Smurk may be unslimmed or hold their own copy of
+        // every file; this is quick when there's nothing to do.
         let ytdlpUpdate = Self.updatesDir.appending(path: Tool.ytdlp.rawValue, directoryHint: .isDirectory)
         if fm.fileExists(atPath: ytdlpUpdate.path) {
-            try? await Task.detached(priority: .background) { try Slimmer.slim(ytdlpUpdate) }.value
+            let builtIn = Self.bundledDir.appending(path: Tool.ytdlp.rawValue, directoryHint: .isDirectory)
+            try? await Task.detached(priority: .background) {
+                try Slimmer.slim(ytdlpUpdate)
+                Slimmer.shareUnchanged(ytdlpUpdate, with: builtIn)
+            }.value
         }
         restoreStatus()
         scheduleDailyCheck()
@@ -141,8 +145,6 @@ final class ToolManager {
         case .ffmpeg:  // "ffmpeg version 9.1-… Copyright …"
             guard words.count > 2 else { return nil }
             return String(words[2].split(separator: "-").first ?? words[2])
-        case .deno:    // "deno 2.9.8 (stable, …)"
-            return words.count > 1 ? String(words[1]) : nil
         }
     }
 
@@ -255,8 +257,13 @@ final class ToolManager {
             try await verify(zip, named: URL(string: zipURL)!.lastPathComponent, against: sumsURL)
             try await unzip(zip, to: staged)
             if tool == .ytdlp {
-                // The download is for Intel and Apple Silicon with 4 copies of Python: 124 MB → about 50 MB.
-                try await Task.detached(priority: .utility) { try Slimmer.slim(staged) }.value
+                // The download is for Intel and Apple Silicon with 4 copies of Python: 124 MB → about 46 MB,
+                // and files Smurk already has (usually all but the yt-dlp program, ~10 MB) take no extra space.
+                let builtIn = Self.bundledDir.appending(path: tool.rawValue, directoryHint: .isDirectory)
+                try await Task.detached(priority: .utility) {
+                    try Slimmer.slim(staged)
+                    Slimmer.shareUnchanged(staged, with: builtIn)
+                }.value
             }
 
             let binary = staged.appending(path: tool.executable)
@@ -289,9 +296,6 @@ final class ToolManager {
         case .ytdlp:
             // …/releases/latest redirects to …/releases/tag/<version>
             return try await finalURL(for: "https://github.com/yt-dlp/yt-dlp/releases/latest").lastPathComponent
-        case .deno:
-            let tag = try await finalURL(for: "https://github.com/denoland/deno/releases/latest").lastPathComponent
-            return tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         case .ffmpeg:
             let version = try await text(Self.slimFFmpeg + "version.txt")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -309,9 +313,6 @@ final class ToolManager {
         case .ytdlp:
             let base = "https://github.com/yt-dlp/yt-dlp/releases/download/\(version)/"
             return (base + "yt-dlp_macos.zip", base + "SHA2-256SUMS")
-        case .deno:
-            let base = "https://github.com/denoland/deno/releases/download/v\(version)/"
-            return (base + "deno-aarch64-apple-darwin.zip", base + "deno-aarch64-apple-darwin.zip.sha256sum")
         case .ffmpeg:
             return (slimFFmpeg + "ffmpeg-macos-arm64.zip", slimFFmpeg + "ffmpeg-macos-arm64.zip.sha256")
         }
@@ -405,10 +406,16 @@ final class ToolManager {
         try? fm.removeItem(at: zip)
     }
 
-    /// Half-finished updates from a run that was quit midway.
+    /// Half-finished updates from a run that was quit midway, and Deno (Smurk 1.5 and earlier
+    /// shipped it; macOS's own JavaScript engine does its job now).
     private func removeLeftovers() {
         let items = (try? fm.contentsOfDirectory(at: Self.cacheDir, includingPropertiesForKeys: nil)) ?? []
         for item in items where item.lastPathComponent.hasPrefix("update-") { try? fm.removeItem(at: item) }
+        try? fm.removeItem(at: Self.updatesDir.appending(path: "deno", directoryHint: .isDirectory))
+        try? fm.removeItem(at: Self.cacheDir.appending(path: "deno", directoryHint: .isDirectory))
+        if var saved = defaults.dictionary(forKey: Self.latestKey), saved.removeValue(forKey: "deno") != nil {
+            defaults.set(saved, forKey: Self.latestKey)
+        }
     }
 
     private func makeTempDir() throws -> URL {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Makes a downloaded tool folder smaller without changing how it works:
@@ -11,7 +12,7 @@ nonisolated enum Slimmer {
         try linkDuplicates(files)
     }
 
-    private static func regularFiles(in folder: URL) -> [URL] {
+    static func regularFiles(in folder: URL) -> [URL] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return [] }
         return walker.compactMap { $0 as? URL }.filter {
@@ -72,6 +73,56 @@ nonisolated enum Slimmer {
                 try fm.createSymbolicLink(atPath: copy.path, withDestinationPath: relativePath(from: copy, to: original))
             }
         }
+    }
+
+    // MARK: Sharing files with the built-in copy
+
+    /// Lists every file of a slimmed tool folder with the SHA-256 it had before the build
+    /// stripped it ("<hash>  <path>" lines). Saved next to the built-in tool as `originals`.
+    static let originalsFile = "originals"
+
+    static func originals(of folder: URL) throws -> String {
+        try regularFiles(in: folder).map { (path: relative($0, in: folder), hash: try sha256($0)) }
+            .sorted { $0.path < $1.path }
+            .map { "\($0.hash)  \($0.path)" }
+            .joined(separator: "\n") + "\n"
+    }
+
+    /// An update usually changes only a few of yt-dlp's files (the program itself, rarely Python).
+    /// Files the built-in copy already has become hard links to it, so they take no extra space.
+    /// Anything that can't be linked (e.g. Smurk is on another disk) simply stays a normal file.
+    static func shareUnchanged(_ folder: URL, with builtIn: URL) {
+        guard let list = try? String(contentsOf: builtIn.appending(path: originalsFile), encoding: .utf8) else { return }
+        var known: [String: String] = [:]
+        for line in list.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            if parts.count == 2 { known[parts[1].trimmingCharacters(in: .whitespaces)] = String(parts[0]) }
+        }
+        let fm = FileManager.default
+        for file in regularFiles(in: folder) {
+            let path = relative(file, in: folder)
+            guard let hash = known[path], (try? sha256(file)) == hash else { continue }
+            let original = builtIn.appending(path: path)
+            let temp = file.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
+            do {
+                try fm.linkItem(at: original, to: temp)
+                guard rename(temp.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            } catch {
+                try? fm.removeItem(at: temp)
+            }
+        }
+    }
+
+    private static func relative(_ file: URL, in folder: URL) -> String {
+        String(file.standardizedFileURL.path.dropFirst(folder.standardizedFileURL.path.count).trimmingPrefix("/"))
+    }
+
+    private static func sha256(_ file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private static func relativePath(from link: URL, to target: URL) -> String {

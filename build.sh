@@ -1,11 +1,11 @@
 #!/bin/zsh
 # Builds Smurk.app and Smurk.dmg.  Requires only the Xcode Command Line Tools.
 #   ./build.sh            build using cached tools (downloads them on first run)
-#   ./build.sh --fresh    re-download the latest yt-dlp / FFmpeg / Deno first
+#   ./build.sh --fresh    re-download the latest yt-dlp and rebuild FFmpeg first
 set -euo pipefail
 
 ROOT="${0:A:h}"
-VERSION="${SMURK_VERSION:-1.5.1}"
+VERSION="${SMURK_VERSION:-1.6.0}"
 BUILD="$ROOT/build"
 APP="$BUILD/Smurk.app"
 DIST="$ROOT/dist"
@@ -33,6 +33,9 @@ swiftc -O -wmo \
   -parse-as-library \
   "$ROOT"/Sources/Smurk/{App,Models,Services,Views}/*.swift \
   -o "$BUILD/Smurk"
+# Runs YouTube's JavaScript on macOS's own engine (see Sources/JSRunner/main.swift).
+swiftc -O -sdk "$SDK" -target arm64-apple-macos26.0 -swift-version 6 \
+  "$ROOT/Sources/JSRunner/main.swift" -o "$BUILD/qjs"
 
 echo "› Bundle"
 rm -rf "$APP"
@@ -40,7 +43,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BUILD/Smurk" "$APP/Contents/MacOS/Smurk"
 strip -x "$APP/Contents/MacOS/Smurk"
 cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-cp -R "$BUILD/Tools" "$APP/Contents/Resources/Tools"
+mkdir -p "$APP/Contents/Resources/Tools/javascript"
+cp -R "$BUILD/Tools/yt-dlp" "$BUILD/Tools/ffmpeg" "$APP/Contents/Resources/Tools/"
+cp "$BUILD/qjs" "$APP/Contents/Resources/Tools/javascript/qjs"
+strip -x "$APP/Contents/Resources/Tools/javascript/qjs"
+codesign --force --sign - "$APP/Contents/Resources/Tools/javascript/qjs"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -96,4 +103,4 @@ rm -f "$DMG"
 hdiutil create -quiet -volname "Smurk" -srcfolder "$STAGE" -fs HFS+ -format ULMO "$DMG"
 rm -rf "$STAGE"
 
-echo "✓ $(du -h "$DMG" | cut -f1)  $DMG"
+echo "✓ $(du -h "$DMG" | cut -f1)  $DMG  (installed: $(du -sh "$APP" | cut -f1))"
